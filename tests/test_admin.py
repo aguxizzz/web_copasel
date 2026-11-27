@@ -10,6 +10,7 @@ API_KEY = {"x-api-key": "api-key-de-test"}
     ("post", "/boletas/publish", {"json": {"periodo": "2026-10"}}),
     ("post", "/boletas/unpublish", {"json": {"periodo": "2026-10"}}),
     ("post", "/boletas/preparacion", {"json": {"dia": 27}}),
+    ("delete", "/boletas/periodos/2026-10", {}),
     ("post", "/boletas/upload", {
         "data": {"periodo": "2026-10"},
         "files": {"files": ("SECTOR1.pdf", b"x")},

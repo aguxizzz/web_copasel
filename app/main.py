@@ -929,6 +929,27 @@ def boletas_unpublish(data: PeriodoPublish, userdata: dict = Depends(get_current
     return {"periodo": data.periodo, "publicado": False}
 
 
+# Respuesta HTTP para cada motivo por el que no se puede borrar un borrador.
+_BORRAR_ERRORES = {
+    "no_existe": (404, "Periodo no encontrado"),
+    "publicado": (409, "No se puede borrar un periodo publicado"),
+    "procesando": (409, "El periodo se esta procesando, espera a que termine"),
+}
+
+
+@app.delete("/boletas/periodos/{periodo}")
+def boletas_borrar(periodo: str, userdata: dict = Depends(get_current_user)):
+    """Borra un periodo en borrador (admin), por ejemplo una subida de prueba."""
+    check_admin(userdata["role"])
+    if not PERIODO_RE.match(periodo):
+        raise HTTPException(status_code=400, detail="periodo debe tener formato YYYY-MM")
+    resultado = boletas_processor.borrar_borrador(periodo)
+    if resultado in _BORRAR_ERRORES:
+        status, detail = _BORRAR_ERRORES[resultado]
+        raise HTTPException(status_code=status, detail=detail)
+    return {"periodo": periodo, "borrado": True}
+
+
 @app.get("/boletas/preparacion")
 def boletas_preparacion(_: dict = Depends(get_current_user)):
     """Indica si hay que mostrar el aviso de monto en preparacion."""

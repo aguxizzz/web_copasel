@@ -141,6 +141,11 @@ Despublica un período (rollback): deja de servirse a los socios.
 { "periodo": "2026-06" }
 ```
 
+### `DELETE /boletas/periodos/{periodo}`
+Borra un período en **borrador** (ej. una subida de prueba): sus boletas, sus jobs
+y sus PDFs en R2. Respuesta: `{ "periodo": "2026-03", "borrado": true }`.
+404 si no existe, 409 si está publicado o se está procesando.
+
 > Flujo completo del mes: `upload` → pollear `status` hasta `listo` →
 > (opcional) verificar → `publish`. Para corregir un error: `unpublish`,
 > volver a `upload`, `publish`.

@@ -164,6 +164,40 @@ def despublicar_periodo(periodo: str) -> bool:
     return updated > 0
 
 
+def borrar_borrador(periodo: str) -> str:
+    """Borra un periodo en borrador: sus boletas, sus jobs y sus PDFs en R2.
+
+    Devuelve "ok", "no_existe", "publicado" o "procesando". Los publicados no se
+    borran nunca: son el historial y lo que permite volver atras.
+    """
+    with db_conn() as conn:
+        with conn.cursor() as cur:
+            # FOR UPDATE: que nadie lo publique mientras lo estamos borrando.
+            cur.execute(
+                "SELECT publicado FROM boleta_periodos WHERE periodo = %s FOR UPDATE",
+                (periodo,),
+            )
+            row = cur.fetchone()
+            if row is None:
+                return "no_existe"
+            if row[0]:
+                return "publicado"
+            cur.execute(
+                "SELECT 1 FROM boleta_jobs WHERE periodo = %s AND estado = 'procesando'",
+                (periodo,),
+            )
+            if cur.fetchone():
+                return "procesando"
+            cur.execute("DELETE FROM boletas WHERE periodo = %s", (periodo,))
+            cur.execute("DELETE FROM boleta_jobs WHERE periodo = %s", (periodo,))
+            cur.execute("DELETE FROM boleta_periodos WHERE periodo = %s", (periodo,))
+            # R2 antes del commit: si falla, el rollback deja el borrador entero
+            # en vez de filas apuntando a PDFs que ya no existen.
+            storage.delete_periodo(periodo)
+        conn.commit()
+    return "ok"
+
+
 def listar_periodos():
     with db_conn() as conn:
         with conn.cursor() as cur:

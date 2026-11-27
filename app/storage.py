@@ -9,6 +9,7 @@ Los PDFs de sector se cachean en disco local para no re-descargarlos de R2 en
 cada request (son solo 4 por periodo).
 """
 import os
+import shutil
 from pathlib import Path
 
 import boto3
@@ -94,6 +95,26 @@ def upload_sector_pdf_file(periodo: str, sector: str, path) -> None:
     # Si se re-sube un periodo las paginas pueden moverse: con el PDF viejo en
     # cache, un socio descargaria la boleta de otro.
     _cache_path(periodo, sector).unlink(missing_ok=True)
+
+
+def delete_periodo(periodo: str) -> None:
+    """Borra de R2 (y de la cache local) todos los PDFs de sector de un periodo."""
+    client = _get_client()
+    prefix = f"boletas/{periodo}/"
+    token = None
+    while True:
+        kwargs = {"Bucket": R2_BUCKET, "Prefix": prefix}
+        if token:
+            kwargs["ContinuationToken"] = token
+        page = client.list_objects_v2(**kwargs)
+        keys = [{"Key": obj["Key"]} for obj in page.get("Contents", [])]
+        if keys:
+            # delete_objects acepta hasta 1000 claves, lo mismo que trae cada pagina.
+            client.delete_objects(Bucket=R2_BUCKET, Delete={"Objects": keys})
+        if not page.get("IsTruncated"):
+            break
+        token = page["NextContinuationToken"]
+    shutil.rmtree(CACHE_DIR / periodo, ignore_errors=True)
 
 
 def _cache_path(periodo: str, sector: str) -> Path:

@@ -187,3 +187,44 @@ def test_republicar_el_mas_nuevo_se_permite(client, sql, admin_headers):
 
     assert res.status_code == 200
 
+
+def test_borrar_un_borrador_limpia_boletas_jobs_y_r2(
+    client, sql, admin_headers, r2, hacer_pdf
+):
+    subir(client, admin_headers, [("S.pdf", hacer_pdf("N\xb0 Socio: 1 $100.00"))], "2026-03")
+    subir(client, admin_headers, [("S.pdf", hacer_pdf("N\xb0 Socio: 1 $200.00"))], "2026-10")
+
+    res = client.delete("/boletas/periodos/2026-03", headers=admin_headers)
+
+    assert res.json() == {"periodo": "2026-03", "borrado": True}
+    assert sql("SELECT periodo FROM boleta_periodos") == [("2026-10",)]
+    assert sql("SELECT DISTINCT periodo FROM boletas") == [("2026-10",)]
+    assert sql("SELECT DISTINCT periodo FROM boleta_jobs") == [("2026-10",)]
+    assert list(r2.objetos) == ["boletas/2026-10/S.pdf"]
+
+
+def test_no_se_puede_borrar_un_periodo_publicado(client, sql, admin_headers, r2, hacer_pdf):
+    subir(client, admin_headers, [("S.pdf", hacer_pdf("N\xb0 Socio: 1 $100.00"))])
+    client.post("/boletas/publish", json={"periodo": "2026-10"}, headers=admin_headers)
+
+    res = client.delete("/boletas/periodos/2026-10", headers=admin_headers)
+
+    assert res.status_code == 409
+    assert sql("SELECT count(*) FROM boletas") == [(1,)]
+    assert list(r2.objetos) == ["boletas/2026-10/S.pdf"]
+
+
+def test_no_se_puede_borrar_mientras_se_procesa(client, sql, admin_headers):
+    sql("INSERT INTO boleta_periodos (periodo) VALUES ('2026-11')")
+    sql("INSERT INTO boleta_jobs (id, periodo) VALUES (gen_random_uuid(), '2026-11')")
+
+    res = client.delete("/boletas/periodos/2026-11", headers=admin_headers)
+
+    assert res.status_code == 409
+    assert sql("SELECT periodo FROM boleta_periodos") == [("2026-11",)]
+
+
+@pytest.mark.parametrize("periodo,status", [("2026", 400), ("2020-01", 404)])
+def test_borrar_valida_el_periodo(client, admin_headers, periodo, status):
+    res = client.delete(f"/boletas/periodos/{periodo}", headers=admin_headers)
+    assert res.status_code == status

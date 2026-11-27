@@ -94,6 +94,14 @@ class FakeR2:
     def download_file(self, bucket, key, destino):
         Path(destino).write_bytes(self.objetos[key])
 
+    def list_objects_v2(self, Bucket, Prefix, ContinuationToken=None):
+        claves = [k for k in self.objetos if k.startswith(Prefix)]
+        return {"Contents": [{"Key": k} for k in claves], "IsTruncated": False}
+
+    def delete_objects(self, Bucket, Delete):
+        for obj in Delete["Objects"]:
+            self.objetos.pop(obj["Key"], None)
+
 
 @pytest.fixture(autouse=True)
 def r2(monkeypatch, tmp_path):
