@@ -905,7 +905,13 @@ def boletas_publish(data: PeriodoPublish, userdata: dict = Depends(get_current_u
     check_admin(userdata["role"])
     if not PERIODO_RE.match(data.periodo):
         raise HTTPException(status_code=400, detail="periodo debe tener formato YYYY-MM")
-    if not boletas_processor.publicar_periodo(data.periodo):
+    try:
+        publicado = boletas_processor.publicar_periodo(data.periodo)
+    except boletas_processor.PeriodoViejo as e:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Ya esta publicado {e.ultimo}, que es mas nuevo que {data.periodo}")
+    if not publicado:
         raise HTTPException(
             status_code=404,
             detail="Periodo no encontrado (¿se proceso la subida?)")

@@ -131,7 +131,9 @@ Publica un período: a partir de ahí los socios ven sus boletas de ese mes.
 { "periodo": "2026-06" }
 ```
 Respuesta: `{ "periodo": "2026-06", "publicado": true }`. 404 si el período no
-existe (no se procesó ninguna subida para él).
+existe (no se procesó ninguna subida para él). 409 si ya hay publicado un período
+más nuevo: publicar uno viejo no cambia lo que ven los socios y apagaría el aviso
+de monto en preparación.
 
 ### `POST /boletas/unpublish`
 Despublica un período (rollback): deja de servirse a los socios.

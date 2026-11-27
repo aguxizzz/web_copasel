@@ -162,3 +162,28 @@ def test_resubir_un_periodo_no_sirve_el_pdf_viejo_de_la_cache(
 
     res = client.get("/download-pdf", headers=socio_headers)
     assert "version nueva" in texto_pdf(res.content)
+
+
+def test_no_se_puede_publicar_un_periodo_anterior_al_publicado(
+    client, sql, admin_headers
+):
+    sql("INSERT INTO boleta_periodos (periodo) VALUES ('2026-03'), ('2026-10')")
+    client.post("/boletas/publish", json={"periodo": "2026-10"}, headers=admin_headers)
+
+    res = client.post(
+        "/boletas/publish", json={"periodo": "2026-03"}, headers=admin_headers)
+
+    assert res.status_code == 409
+    assert "2026-10" in res.json()["detail"]
+    assert sql("SELECT publicado FROM boleta_periodos WHERE periodo = '2026-03'") == [(False,)]
+
+
+def test_republicar_el_mas_nuevo_se_permite(client, sql, admin_headers):
+    sql("INSERT INTO boleta_periodos (periodo) VALUES ('2026-10')")
+    client.post("/boletas/publish", json={"periodo": "2026-10"}, headers=admin_headers)
+
+    res = client.post(
+        "/boletas/publish", json={"periodo": "2026-10"}, headers=admin_headers)
+
+    assert res.status_code == 200
+

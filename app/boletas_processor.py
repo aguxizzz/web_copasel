@@ -114,9 +114,33 @@ def _ensure_periodo(periodo: str) -> None:
         conn.commit()
 
 
+class PeriodoViejo(Exception):
+    """Se intento publicar un periodo anterior al ultimo publicado."""
+
+    def __init__(self, ultimo: str):
+        super().__init__(ultimo)
+        self.ultimo = ultimo
+
+
 def publicar_periodo(periodo: str) -> bool:
+    """Publica el periodo. False si no existe; PeriodoViejo si hay uno publicado mas nuevo.
+
+    Publicar uno viejo no cambiaria lo que ven los socios (se sirve el mas nuevo),
+    pero si cerraria el aviso de "importe en preparacion", que mira la ultima fecha
+    de publicacion. Re-publicar el mas nuevo si se permite.
+    """
     with db_conn() as conn:
         with conn.cursor() as cur:
+            cur.execute(
+                "SELECT EXISTS (SELECT 1 FROM boleta_periodos WHERE periodo = %s), "
+                "(SELECT MAX(periodo) FROM boleta_periodos WHERE publicado AND periodo > %s)",
+                (periodo, periodo),
+            )
+            existe, mas_nuevo = cur.fetchone()
+            if not existe:
+                return False
+            if mas_nuevo:
+                raise PeriodoViejo(mas_nuevo)
             cur.execute(
                 "UPDATE boleta_periodos SET publicado = TRUE, publicado_at = now() "
                 "WHERE periodo = %s",
