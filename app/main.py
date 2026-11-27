@@ -880,6 +880,8 @@ def boletas_status(job_id: str, userdata: dict = Depends(get_current_user)):
         "total": row[3],
         "procesadas": row[4],
         "error": row[5],
+        "socios_creados": row[6],
+        "socios_sin_datos": row[7],
     }
 
 

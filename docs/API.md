@@ -97,9 +97,17 @@ Progreso del procesamiento. Pollear cada ~2-3 s hasta `estado != "procesando"`.
   "estado": "procesando",   // procesando | listo | error
   "total": 1289,            // páginas totales
   "procesadas": 540,        // páginas procesadas
-  "error": null             // mensaje si estado == "error"
+  "error": null,            // mensaje si estado == "error"
+  "socios_creados": 0,      // socios nuevos dados de alta desde los PDFs
+  "socios_sin_datos": 0     // boletas cuyo socio no se pudo crear (pagina sin datos legibles)
 }
 ```
+
+Mientras procesa, cada página también alimenta la tabla `socios`: los ncon que no
+existen se crean (sin DNI, el PDF no lo trae) y los existentes se actualizan con
+nombre, CUIT, medidor y domicilio. Si el nombre cambió (la conexión cambió de
+titular) el DNI vuelve a 0. Si ya hay publicado un período más nuevo que el subido,
+solo se crean los que faltan y no se actualiza ninguno.
 
 Ejemplo de polling:
 ```js

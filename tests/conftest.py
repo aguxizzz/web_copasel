@@ -122,8 +122,11 @@ def _pagina(writer, texto):
     pagina[NameObject("/Resources")] = DictionaryObject({
         NameObject("/Font"): DictionaryObject({NameObject("/F1"): fuente}),
     })
+    # One Tj per line, moving down with T*, so extract_text returns the "\n"
+    # the real boletas have (the socio data block depends on them).
+    lineas = " T* ".join(f"({linea}) Tj" for linea in texto.split("\n"))
     contenido = DecodedStreamObject()
-    contenido.set_data(f"BT /F1 10 Tf 20 100 Td ({texto}) Tj ET".encode("cp1252"))
+    contenido.set_data(f"BT /F1 10 Tf 12 TL 20 180 Td {lineas} ET".encode("cp1252"))
     pagina[NameObject("/Contents")] = writer._add_object(contenido)
 
 

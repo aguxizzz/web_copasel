@@ -30,6 +30,11 @@ CREATE TABLE IF NOT EXISTS boleta_jobs (
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Socios created from the PDFs in each job, and boletas left without a socio
+-- (page without a readable data block). Production already has them.
+ALTER TABLE boleta_jobs ADD COLUMN IF NOT EXISTS socios_creados   INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE boleta_jobs ADD COLUMN IF NOT EXISTS socios_sin_datos INTEGER NOT NULL DEFAULT 0;
+
 -- Estado de publicación por periodo. /download-pdf y /importe solo sirven el
 -- ultimo periodo con publicado = TRUE, asi una subida de prueba o a medias
 -- nunca tapa al periodo en vivo. Publicar es una accion explicita del admin.

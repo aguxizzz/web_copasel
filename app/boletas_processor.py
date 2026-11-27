@@ -23,8 +23,21 @@ from app.database import db_conn
 AMOUNT_RE = re.compile(r"\$([0-9,]+\.[0-9]{2})")
 SOCIO_RE = re.compile(r"N° Socio:\s*(\d{1,4})")
 
+# pypdf returns the socio's data block with labels and values glued together:
+#   "Socio: TERESCHUK ALBERTO CESAR N° Conexión:\nMedidor N°:\n29\n20500820-16391402/7Cuit:"
+# is ncon 29, medidor "205008", CUIT 20-16391402-7. The CUIT always has the
+# NN-NNNNNNNN/N shape, so whatever sits before it on that line is the medidor
+# (sometimes followed by a date, which is kept: that's how the socios table has it).
+SOCIO_BLOCK_RE = re.compile(
+    r"Socio: (?P<nombre>[^\n]+?) N° Conexión:\nMedidor N°:\n(?P<ncon>\d+)\n"
+    r"(?P<medidor>[^\n]*?)(?P<cuit>\d{2}-\d{8}/\d)Cuit:"
+)
+DOMICILIO_RE = re.compile(r"Domicilio:[ \t]*([^\n]*)")
+
 # Campos que _update_job puede setear (whitelist; las claves NO vienen de input externo).
-_JOB_FIELDS = {"estado", "total", "procesadas", "error"}
+_JOB_FIELDS = {
+    "estado", "total", "procesadas", "error", "socios_creados", "socios_sin_datos",
+}
 
 
 def _extract_ncon(text: str):
@@ -41,6 +54,29 @@ def _extract_importe(text: str):
         return float(matches[-1].replace(",", ""))
     except ValueError:
         return None
+
+
+def _extract_socio(text: str, ncon: int):
+    """Socio data printed on the boleta, or None if the block isn't there.
+
+    Returns a dict with nombre, cuit (0 when the PDF prints 00-00000000/0, same
+    convention as /sync-socio), medidor and domicilio (None when empty). The PDF
+    has no DNI. If the block's ncon doesn't match the page's "N° Socio" it's
+    discarded: better no data than another socio's.
+    """
+    m = SOCIO_BLOCK_RE.search(text or "")
+    if not m or int(m["ncon"]) != ncon:
+        return None
+    nombre = m["nombre"].strip()
+    if not nombre:
+        return None
+    dom = DOMICILIO_RE.search(text)
+    return {
+        "nombre": nombre,
+        "cuit": int(re.sub(r"\D", "", m["cuit"])),
+        "medidor": m["medidor"].strip() or None,
+        "domicilio": (dom.group(1).strip() or None) if dom else None,
+    }
 
 
 def extract_boleta_pdf(periodo: str, sector: str, pagina: int) -> bytes:
@@ -90,7 +126,8 @@ def get_job(job_id: str):
     with db_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT id, periodo, estado, total, procesadas, error "
+                "SELECT id, periodo, estado, total, procesadas, error, "
+                "socios_creados, socios_sin_datos "
                 "FROM boleta_jobs WHERE id = %s",
                 (job_id,),
             )
@@ -234,6 +271,100 @@ def _upsert_boletas(rows) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Socios from the boletas
+# ---------------------------------------------------------------------------
+
+def _mismo_titular(a: str | None, b: str) -> bool:
+    """Same name ignoring case and repeated spaces (the table has 'BAR  DELIA  ESTHER')."""
+    return " ".join((a or "").upper().split()) == " ".join(b.upper().split())
+
+
+def _puede_actualizar_socios(periodo: str) -> bool:
+    """False if a newer period is already published: re-uploading an old month
+    must not overwrite socios with stale data. Missing socios are created anyway."""
+    with db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT NOT EXISTS (SELECT 1 FROM boleta_periodos "
+                "WHERE publicado AND periodo > %s)",
+                (periodo,),
+            )
+            return cur.fetchone()[0]
+
+
+def _sync_socios(socios: dict, actualizar: bool) -> int:
+    """Creates the socios missing from the table and, if `actualizar`, refreshes
+    the existing ones. Returns how many were created.
+
+    socios: dict[ncon -> dict from _extract_socio].
+    Same holder: only the fields the PDF carries are overwritten (an empty
+    medidor doesn't erase the stored one). Different name means the connection
+    changed hands: everything comes from the PDF and the DNI goes back to 0,
+    since the stored one belonged to the previous holder.
+    """
+    if not socios:
+        return 0
+    with db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT ncon, nombre, cuit, medidor, domicilio FROM socios "
+                "WHERE ncon = ANY(%s)",
+                (list(socios),),
+            )
+            existentes = {r[0]: r[1:] for r in cur.fetchall()}
+
+            nuevos = [
+                (ncon, s["nombre"], s["cuit"], s["medidor"], s["domicilio"])
+                for ncon, s in socios.items() if ncon not in existentes
+            ]
+            if nuevos:
+                # DNI 0 = "missing", the same placeholder /sync-socio uses.
+                cur.executemany(
+                    "INSERT INTO socios (ncon, nombre, dni, cuit, medidor, domicilio) "
+                    "VALUES (%s, %s, 0, %s, %s, %s) ON CONFLICT (ncon) DO NOTHING",
+                    nuevos,
+                )
+
+            cambios = []
+            for ncon, actual in (existentes.items() if actualizar else ()):
+                s = socios[ncon]
+                mismo = _mismo_titular(actual[0], s["nombre"])
+                if mismo:
+                    nuevo = (
+                        s["nombre"],
+                        s["cuit"] or actual[1],
+                        s["medidor"] or actual[2],
+                        s["domicilio"] or actual[3],
+                    )
+                else:
+                    nuevo = (s["nombre"], s["cuit"], s["medidor"], s["domicilio"])
+                if nuevo != actual:
+                    cambios.append((*nuevo, not mismo, ncon))
+            if cambios:
+                cur.executemany(
+                    "UPDATE socios SET nombre = %s, cuit = %s, medidor = %s, "
+                    "domicilio = %s, dni = CASE WHEN %s THEN 0 ELSE dni END "
+                    "WHERE ncon = %s",
+                    cambios,
+                )
+        conn.commit()
+    return len(nuevos)
+
+
+def _contar_socios_sin_datos(periodo: str) -> int:
+    """Boletas of the period whose ncon still has no socios row: those socios
+    get 404 on /login. Happens when the page had no readable data block."""
+    with db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT COUNT(*) FROM boletas b WHERE b.periodo = %s "
+                "AND NOT EXISTS (SELECT 1 FROM socios s WHERE s.ncon = b.ncon)",
+                (periodo,),
+            )
+            return cur.fetchone()[0]
+
+
+# ---------------------------------------------------------------------------
 # Proceso principal (corre en background)
 # ---------------------------------------------------------------------------
 
@@ -248,8 +379,15 @@ def process_period(
     memoria. Procesa un sector a la vez leyendo de disco con pypdf (mucho mas
     liviano que pdfplumber/pdfminer), sube a R2 por streaming y borra cada
     temporal al terminar.
+
+    Along the way it creates/updates socios from each page's data block, so a
+    new member can log in as soon as their first boleta is uploaded.
     """
     try:
+        # Checked before _ensure_periodo, which doesn't touch publication anyway.
+        actualizar = _puede_actualizar_socios(periodo)
+        creados = 0
+
         # Conteo total de paginas para el progreso.
         total = 0
         for path in sector_paths.values():
@@ -265,24 +403,32 @@ def process_period(
             storage.upload_sector_pdf_file(periodo, sector, path)
 
             rows = []
+            socios = {}
             reader = PdfReader(path)
             for i, page in enumerate(reader.pages, start=1):
                 text = page.extract_text() or ""
                 ncon = _extract_ncon(text)
                 if ncon is not None:
                     rows.append((ncon, periodo, sector, i, _extract_importe(text)))
+                    socio = _extract_socio(text, ncon)
+                    if socio:
+                        socios[ncon] = socio
                 procesadas += 1
                 if procesadas % 25 == 0:
                     _update_job(job_id, procesadas=procesadas)
 
             # Persistir por sector (no acumular todas las filas hasta el final).
             _upsert_boletas(rows)
-            del reader, rows
+            creados += _sync_socios(socios, actualizar)
+            del reader, rows, socios
             os.remove(path)  # liberar el disco del sector ya procesado
             gc.collect()  # devolver la memoria del sector antes del siguiente
 
         _ensure_periodo(periodo)  # queda como borrador hasta que el admin publique
-        _update_job(job_id, procesadas=procesadas, estado="listo")
+        _update_job(
+            job_id, procesadas=procesadas, estado="listo", socios_creados=creados,
+            socios_sin_datos=_contar_socios_sin_datos(periodo),
+        )
     except Exception as e:  # noqa: BLE001 - se registra en el job para el front
         _update_job(job_id, estado="error", error=str(e))
     finally:

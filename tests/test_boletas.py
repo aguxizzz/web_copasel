@@ -64,6 +64,8 @@ def test_upload_procesa_y_deja_el_periodo_en_borrador(
         "total": 4,
         "procesadas": 4,
         "error": None,
+        "socios_creados": 0,
+        "socios_sin_datos": 3,  # these pages have the ncon but no data block
     }
 
     filas = sql(
@@ -228,3 +230,95 @@ def test_no_se_puede_borrar_mientras_se_procesa(client, sql, admin_headers):
 def test_borrar_valida_el_periodo(client, admin_headers, periodo, status):
     res = client.delete(f"/boletas/periodos/{periodo}", headers=admin_headers)
     assert res.status_code == status
+
+
+# ---------------------------------------------------------------------------
+# Socios from the PDFs
+# ---------------------------------------------------------------------------
+
+def boleta(ncon, nombre, medidor_cuit, domicilio="RIVADAVIA 55", importe="$100.00"):
+    """Page text shaped like what pypdf extracts from a real boleta."""
+    return (
+        f"Socio: {nombre} N\xb0 Conexi\xf3n:\nMedidor N\xb0:\n{ncon}\n"
+        f"{medidor_cuit}Cuit:\nSector: 1\nDomicilio: {domicilio}\n"
+        f"N\xb0 Socio: {ncon}\nTotal {importe}"
+    )
+
+
+@pytest.mark.parametrize("medidor_cuit,medidor,cuit", [
+    ("20500820-16391402/7", "205008", 20163914027),
+    ("20-18246961/1", None, 20182469611),            # no medidor
+    ("21592800-00000000/0", "215928", 0),            # no CUIT
+    ("10762  23/8/2620-40335367/2", "10762  23/8/26", 20403353672),  # medidor with date
+    ("A12N02725600-00000000/0", "A12N027256", 0),
+])
+def test_extract_socio(medidor_cuit, medidor, cuit):
+    texto = boleta(29, "TERESCHUK ALBERTO CESAR", medidor_cuit)
+    assert boletas_processor._extract_socio(texto, 29) == {
+        "nombre": "TERESCHUK ALBERTO CESAR",
+        "cuit": cuit,
+        "medidor": medidor,
+        "domicilio": "RIVADAVIA 55",
+    }
+
+
+def test_extract_socio_descarta_si_el_ncon_no_coincide():
+    assert boletas_processor._extract_socio(boleta(29, "X", "20-18246961/1"), 30) is None
+    assert boletas_processor._extract_socio("N\xb0 Socio: 29", 29) is None
+
+
+def test_upload_crea_los_socios_que_faltan(client, sql, admin_headers, hacer_pdf):
+    pdf = hacer_pdf(
+        boleta(1545, "NUEVO SOCIO", "1076220-40335367/2"),
+        "N\xb0 Socio: 1546 pagina sin bloque de datos",
+    )
+    res = subir(client, admin_headers, [("S.pdf", pdf)])
+
+    status = client.get(
+        f"/boletas/status/{res.json()['job_id']}", headers=admin_headers).json()
+    assert (status["socios_creados"], status["socios_sin_datos"]) == (1, 1)
+    assert sql("SELECT ncon, nombre, dni, cuit, medidor, domicilio FROM socios") == [
+        (1545, "NUEVO SOCIO", 0, 20403353672, "10762", "RIVADAVIA 55"),
+    ]
+    assert client.post("/login", json={"ncon": "1545"}).status_code == 200
+
+
+def test_upload_actualiza_al_mismo_titular_sin_borrar_lo_que_el_pdf_no_trae(
+    client, sql, admin_headers, hacer_pdf
+):
+    sql("INSERT INTO socios (ncon, nombre, dni, cuit, medidor, domicilio) VALUES "
+        "(29, 'TERESCHUK  ALBERTO CESAR', 4756226, 20163914027, '205008', 'VIEJO 1')")
+
+    # Same holder (spacing differs), no medidor in the PDF, new address.
+    subir(client, admin_headers, [("S.pdf", hacer_pdf(
+        boleta(29, "TERESCHUK ALBERTO CESAR", "20-16391402/7", domicilio="NUEVO 2")))])
+
+    assert sql("SELECT nombre, dni, cuit, medidor, domicilio FROM socios") == [
+        ("TERESCHUK ALBERTO CESAR", 4756226, 20163914027, "205008", "NUEVO 2"),
+    ]
+
+
+def test_cambio_de_titular_pisa_todo_y_resetea_el_dni(client, sql, admin_headers, hacer_pdf):
+    sql("INSERT INTO socios (ncon, nombre, dni, cuit, medidor, domicilio) VALUES "
+        "(570, 'TALAVERA POLICARPO', 12345678, 20123456789, '999', 'CASA')")
+
+    subir(client, admin_headers, [("S.pdf", hacer_pdf(
+        boleta(570, "TALAVERA MARISA", "00-00000000/0", domicilio="CASA")))])
+
+    assert sql("SELECT nombre, dni, cuit, medidor, domicilio FROM socios") == [
+        ("TALAVERA MARISA", 0, 0, None, "CASA"),
+    ]
+
+
+def test_un_periodo_viejo_crea_pero_no_actualiza(client, sql, admin_headers, hacer_pdf):
+    sql("INSERT INTO boleta_periodos (periodo, publicado) VALUES ('2026-11', TRUE)")
+    sql("INSERT INTO socios (ncon, nombre, dni, cuit, medidor, domicilio) VALUES (1, 'NOMBRE NUEVO', 0, 0, NULL, 'DOM NUEVO')")
+
+    subir(client, admin_headers, [("S.pdf", hacer_pdf(
+        boleta(1, "NOMBRE VIEJO", "00-00000000/0"),
+        boleta(2, "OTRO", "00-00000000/0"),
+    ))], periodo="2026-10")
+
+    assert sql("SELECT ncon, nombre FROM socios ORDER BY ncon") == [
+        (1, "NOMBRE NUEVO"), (2, "OTRO"),
+    ]
