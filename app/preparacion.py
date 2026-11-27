@@ -27,22 +27,32 @@ def inicio_ventana(ahora: datetime, dia: int) -> datetime:
     return (inicio.replace(day=1) - timedelta(days=1)).replace(day=dia)
 
 
-def _mes_siguiente(fecha: datetime) -> str:
-    primero_del_siguiente = (fecha.replace(day=1) + timedelta(days=32)).replace(day=1)
-    return primero_del_siguiente.strftime("%Y-%m")
+def _periodo_siguiente(periodo: str) -> str:
+    """'2026-10' -> '2026-11', '2026-12' -> '2027-01'."""
+    anio, mes = map(int, periodo.split("-"))
+    return f"{anio + mes // 12}-{mes % 12 + 1:02d}"
 
 
 def calcular_estado(
-    ahora: datetime, dia: int | None, ultima_publicacion: datetime | None
+    ahora: datetime,
+    dia: int | None,
+    ultima_publicacion: datetime | None,
+    ultimo_periodo: str | None = None,
 ) -> dict:
-    """Decide si el aviso esta activo. Sin base de datos, para poder testearlo."""
+    """Decide si el aviso esta activo. Sin base de datos, para poder testearlo.
+
+    `mes` es el periodo que se esta preparando: el siguiente al ultimo publicado.
+    Asi, si octubre se publica tarde, el aviso sigue diciendo octubre y no saltea uno.
+    """
     if dia is None:
         return {"dia": None, "preparando": False, "mes": None}
 
     inicio = inicio_ventana(ahora, dia)
     if ultima_publicacion is not None and ultima_publicacion >= inicio:
         return {"dia": dia, "preparando": False, "mes": None}
-    return {"dia": dia, "preparando": True, "mes": _mes_siguiente(inicio)}
+    # Sin nada publicado todavia, el mejor dato es el mes en que abrio la ventana.
+    mes = _periodo_siguiente(ultimo_periodo) if ultimo_periodo else inicio.strftime("%Y-%m")
+    return {"dia": dia, "preparando": True, "mes": mes}
 
 
 def obtener_dia() -> int | None:
@@ -68,14 +78,15 @@ def guardar_dia(dia: int | None) -> None:
         conn.commit()
 
 
-def _ultima_publicacion() -> datetime | None:
+def _ultima_publicacion() -> tuple[datetime | None, str | None]:
+    """Cuando fue la ultima publicacion (cierra la ventana) y el periodo mas nuevo publicado."""
     with db_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT MAX(publicado_at) FROM boleta_periodos WHERE publicado")
-            return cur.fetchone()[0]
+            cur.execute(
+                "SELECT MAX(publicado_at), MAX(periodo) FROM boleta_periodos WHERE publicado")
+            return cur.fetchone()
 
 
 def estado_actual() -> dict:
-    return calcular_estado(
-        datetime.now(timezone.utc), obtener_dia(), _ultima_publicacion()
-    )
+    publicado_at, periodo = _ultima_publicacion()
+    return calcular_estado(datetime.now(timezone.utc), obtener_dia(), publicado_at, periodo)

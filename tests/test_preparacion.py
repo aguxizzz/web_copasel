@@ -38,14 +38,19 @@ def test_antes_del_dia_no_hay_aviso_si_ya_se_publico():
     assert estado == {"dia": 27, "preparando": False, "mes": None}
 
 
-def test_llegado_el_dia_se_activa_y_nombra_el_mes_siguiente():
-    estado = calcular_estado(ar(2026, 10, 27, 8, 0), 27, ar(2026, 9, 29, 14, 0))
-    assert estado == {"dia": 27, "preparando": True, "mes": "2026-11"}
+def test_llegado_el_dia_nombra_el_periodo_que_sigue_al_publicado():
+    # Se publico septiembre; desde el 27/10 se esta preparando octubre.
+    estado = calcular_estado(ar(2026, 10, 27, 8, 0), 27, ar(2026, 10, 1, 14, 0), "2026-09")
+    assert estado == {"dia": 27, "preparando": True, "mes": "2026-10"}
 
 
 def test_diciembre_pasa_a_enero():
-    estado = calcular_estado(ar(2026, 12, 28), 27, ar(2026, 11, 29))
+    estado = calcular_estado(ar(2027, 1, 28), 27, ar(2027, 1, 2), "2026-12")
     assert estado["mes"] == "2027-01"
+
+
+def test_sin_periodos_publicados_usa_el_mes_de_apertura():
+    assert calcular_estado(ar(2026, 11, 26), 26, None)["mes"] == "2026-11"
 
 
 def test_publicar_apaga_el_aviso():
@@ -53,9 +58,10 @@ def test_publicar_apaga_el_aviso():
     assert estado["preparando"] is False
 
 
-def test_si_no_se_publico_sigue_activo_el_mes_siguiente():
-    estado = calcular_estado(ar(2026, 11, 3), 27, ar(2026, 9, 29))
-    assert estado == {"dia": 27, "preparando": True, "mes": "2026-11"}
+def test_si_se_publica_tarde_el_aviso_no_saltea_el_mes():
+    # Octubre sigue sin publicarse en noviembre: el aviso sigue diciendo octubre.
+    estado = calcular_estado(ar(2026, 11, 3), 27, ar(2026, 10, 1), "2026-09")
+    assert estado == {"dia": 27, "preparando": True, "mes": "2026-10"}
 
 
 def test_sin_ninguna_publicacion_queda_activo():
@@ -87,7 +93,8 @@ def test_admin_configura_y_el_socio_ve_el_aviso(
     res = client.post(
         "/boletas/preparacion", json={"dia": 27}, headers=admin_headers)
 
-    assert res.json() == {"dia": 27, "preparando": True, "mes": "2026-11"}
+    # Sin periodos publicados, nombra el mes en que abrio la ventana.
+    assert res.json() == {"dia": 27, "preparando": True, "mes": "2026-10"}
     assert client.get("/boletas/preparacion", headers=socio_headers).json() == res.json()
 
 

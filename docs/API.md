@@ -154,12 +154,12 @@ y `/download-pdf` siguen sirviendo el último período publicado.
 ### `GET /boletas/preparacion`
 Con cualquier token, de socio o de admin.
 ```json
-{ "dia": 27, "preparando": true, "mes": "2026-11" }
+{ "dia": 26, "preparando": true, "mes": "2026-11" }
 ```
 - `dia`: día configurado, `null` si el aviso está desactivado.
 - `preparando`: si hay que mostrar el aviso.
-- `mes`: mes siguiente al día de apertura (`YYYY-MM`), `null` si `preparando` es `false`.
-  Es para mostrar y no siempre coincide con el nombre del período que se sube.
+- `mes`: período que se está preparando (`YYYY-MM`): el siguiente al último publicado,
+  o el mes de apertura si nunca se publicó ninguno. `null` si `preparando` es `false`.
 
 ### `POST /boletas/preparacion`
 Configura el día (token de admin). Acepta de 1 a 28; `null` desactiva el aviso.
